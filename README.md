@@ -1,55 +1,293 @@
 # AI Mapper Agent
 
-AI Mapper Agent runs inside Codex or Claude Code. It maps early China-relevant AI software projects and public professional talent leads with a fixed Exa search plan, public-page verification, and a local audit trail.
+A local, harness-native research workflow for public AI sourcing signals.
 
-## Runtime contract
+AI Mapper Agent transforms an open-ended AI research task into a constrained, auditable, and locally persisted workflow. It is designed to run with Codex or Claude Code, with Exa providing search results and Context Mode serving as an external context and indexing dependency.
 
-- One Agent covers four internal lanes with exactly 40 logical Exa `auto` queries: 10 developer, 8 content, 14 funding, and 8 academic queries. A transient retry is another API request for the same logical query.
-- Context Mode is mandatory. A fresh run stops unless `ctx_doctor` succeeds and one isolated project purge is recorded before research.
-- Exa execution accepts only a `query_id`; the runtime rebuilds the request from the immutable saved plan. It makes at most three attempts and stores one final query status.
-- A maximum of 60 public pages may be fetched. Successful receipts must point to a run-local file with a matching byte count and SHA-256 content hash.
-- Every A/B claim links to evidence for the same candidate and claim from a successfully fetched source.
-- Candidate review follows `references/rating-rubric.md`; ratings are restricted to `A`, `B`, `C`, and `暂不跟进`, and linked evidence repeats the exact claim text.
-- A run becomes `complete` only after non-empty reports and the Final Guard pass. `partial` and `blocked` runs state the stop code, reason, and impact.
+The project focuses on workflow integrity and evidence provenance. It does not claim automatic truth discovery or measured sourcing performance improvements.
 
-## Install
+## What It Solves
 
-Context Mode must be installed separately in every selected harness. The installer adds AI Mapper discovery files but never changes Context Mode, hooks, plugin trust, or other global plugin settings.
+AI sourcing research commonly suffers from:
 
-```sh
+- non-reproducible free-form searches;
+- duplicated candidates and URLs;
+- claims that cannot be traced back to sources;
+- partial failures being mistaken for successful completion.
+
+AI Mapper Agent addresses these problems with:
+
+- a fixed 40-query research plan;
+- explicit run lifecycle and terminal states;
+- candidate, claim, and evidence provenance;
+- deterministic Final Guard validation;
+- bounded public-page fetching;
+- offline fixture-driven tests.
+
+## Core Workflow
+
+```text
+Create run
+   ↓
+Context Mode preflight
+   ↓
+Load fixed 40-query plan
+   ↓
+Execute q01 ... q40
+   ↓
+Persist Exa responses and query states
+   ↓
+Index current-run results
+   ↓
+Fetch selected public pages
+   ↓
+Review candidates and claims
+   ↓
+Record claim-specific evidence
+   ↓
+Generate reports
+   ↓
+Run Final Guard
+   ↓
+Finalize run and update latest pointers
+```
+
+Execution is driven by saved `query_id` values. The Agent does not accept arbitrary free-form queries during a run.
+
+## Fixed Research Plan
+
+Each run contains exactly 40 logical queries:
+
+| Research lane | Queries |
+|---|---:|
+| A-dev | 10 |
+| B-content | 8 |
+| C-funding | 14 |
+| D-academic | 8 |
+| **Total** | **40** |
+
+Each query has a stable identifier such as `q01` or `q40`. The plan stores query metadata, result limits, and date-window information. A plan hash is persisted with the run so that later artifacts can be checked against the original plan.
+
+A transient retry is an additional API request for the same logical query. The runtime records individual attempts separately from the query's final status.
+
+## Evidence Provenance
+
+The evidence pipeline keeps the relationship between a candidate and a claim explicit:
+
+```text
+candidate
+  → claim
+    → evidence
+      → source URL
+        → fetched page
+          → content hash
+            → verification match and excerpt
+```
+
+Evidence records may include:
+
+- candidate ID;
+- claim ID;
+- canonical source URL;
+- fetch timestamp;
+- page excerpt;
+- content hash;
+- verification pattern;
+- match offsets;
+- verification status.
+
+The regex verifier confirms that a textual pattern appears on a fetched page. It provides a consistency and provenance check, not complete semantic proof that a claim is true.
+
+## Final Guard
+
+Final Guard performs deterministic checks before finalization, including:
+
+- run manifest and lifecycle state;
+- Context Mode receipts;
+- query-plan integrity;
+- query terminal status;
+- retry and final execution records;
+- raw Exa response persistence;
+- candidate and result linkage;
+- duplicate URL linkage;
+- candidate ratings;
+- evidence-to-claim linkage;
+- fetched-page existence and content hashes;
+- regex verification records;
+- report completeness;
+- latest-pointer updates.
+
+A run may finish as `complete`, `partial`, or `blocked`. If Final Guard fails, the successful-run pointer is not updated. A completed run requires non-empty reports and a passing Final Guard.
+
+## Web Fetch Safety
+
+The fetch layer:
+
+- accepts only HTTP and HTTPS URLs;
+- rejects credentials embedded in URLs;
+- rejects localhost, private, internal, and metadata addresses;
+- validates DNS results before connecting;
+- revalidates every redirect target;
+- pins connections to validated public IPs;
+- preserves the original hostname for HTTPS SNI and Host handling;
+- limits individual pages to 2 MiB;
+- limits each run to 60 fetch slots;
+- records page metadata and SHA-256 hashes.
+
+These controls are intended to reduce common SSRF and resource-exhaustion risks in a local research workflow.
+
+## Architecture
+
+```text
+Codex / Claude Code
+        │
+        │ Agent contract and lifecycle
+        ▼
+Local Python core
+        ├── fixed query plan
+        ├── run manifest and JSONL event log
+        ├── Exa execution adapter
+        ├── candidate and evidence pipeline
+        ├── public-page fetch safety
+        └── Final Guard
+        │
+        ├── Exa API
+        ├── Context Mode / MCP
+        └── Public web pages
+```
+
+Context Mode is intentionally treated as an external harness dependency. The local Python core records receipts and enforces lifecycle requirements, but does not implement the Context Mode service itself. A fresh run must pass `ctx_doctor` and record an isolated project purge before research begins.
+
+## Repository Structure
+
+```text
+ai_mapper_agent/
+├── contract.py       # Statuses, invariants, and artifact rules
+├── plan.py           # Fixed 40-query plan
+├── run.py            # Run lifecycle, manifests, and pointers
+├── exa.py            # Planned Exa execution and retry handling
+├── evidence.py       # Candidate, response, and evidence persistence
+├── fetch.py          # Bounded public-page fetching
+├── web.py            # URL and public-network validation
+├── verification.py   # Page-level regex verification
+├── guard.py          # Deterministic Final Guard
+├── context_mode.py   # Context Mode receipt handling
+└── cli.py            # Command-line interface
+
+scripts/
+├── install.sh
+└── uninstall.sh
+
+references/
+└── Runtime contracts and run-schema documentation
+
+tests/
+└── Offline unittest and fixture-based validation
+```
+
+## Requirements
+
+- Python 3;
+- an Exa API credential for live search execution;
+- Context Mode available through the supported external harness;
+- Codex or Claude Code when using the bundled Agent contracts.
+
+The runtime uses Python's standard library. Tests do not require a live Exa key, live Context Mode session, or real browser network access.
+
+## Quick Start
+
+Context Mode must be installed separately in the selected harness. Install the local harness integration with:
+
+```bash
 ./scripts/install.sh --codex
 ./scripts/install.sh --claude
 ./scripts/install.sh --both
 ```
 
-By default, Codex is linked under `${CODEX_HOME:-$HOME/.codex}/skills/ai-mapper-agent` and Claude files under `$HOME/.claude`. Each Harness also receives `bin/ai-mapper-agent`, a launcher that works outside the repository directory. For an isolated installation test, pass `--config-root /absolute/path`; this creates `codex/` and `claude/` below that directory. Existing unrelated targets are preserved and cause the installer to stop.
+Inspect the CLI:
 
-Set `EXA_API_KEY` in the environment before a real run. The offline test suite never calls Exa.
-
-## Run
-
-Invoke `$ai-mapper-agent` in Codex or `/ai-mapper [topic]` in Claude Code. Installed Harnesses use their absolute launcher (`${CODEX_HOME:-$HOME/.codex}/bin/ai-mapper-agent` or `$HOME/.claude/bin/ai-mapper-agent`). Source development can use:
-
-```sh
+```bash
 python3 -m ai_mapper_agent --help
 ```
 
-The Harness must start its Context Mode MCP server with `CONTEXT_MODE_PROJECT_DIR` equal to the Agent root and `CONTEXT_MODE_DIR` equal to `<agent-root>/.context-mode`. It performs `ctx_doctor` and the isolated purge, then records their structured host receipts with `context-record`; the lifecycle command rejects a mismatched environment. It executes Exa by saved query ID, writes research artifacts only inside `runs/<run_id>/`, indexes current-run Exa results and fetched pages into Context Mode, and uses source-scoped `ctx_search` for synthesis. Use `fetch`, `review-candidate`, and `record-evidence` for the candidate-bearing path.
+Set `EXA_API_KEY` before a live run. The supported lifecycle commands include:
 
-## Uninstall safety
+```text
+create
+context-record
+execute-query
+context-index-record
+fetch
+record-browser-fetch
+review-candidate
+record-evidence
+guard
+finalize
+```
+
+A normal run should:
+
+1. create a run;
+2. complete Context Mode preflight;
+3. execute the saved query IDs;
+4. record Context Mode indexing receipts;
+5. fetch selected public pages;
+6. review candidates;
+7. record evidence;
+8. generate the required reports;
+9. run `guard` or `finalize`.
+
+If Context Mode is unavailable or preflight fails, the workflow should stop with a `blocked` state rather than silently continuing.
+
+## Uninstall Safety
 
 Normal uninstall removes only local runtime helpers and preserves research data:
 
-```sh
+```bash
 ./scripts/uninstall.sh --root /absolute/agent/root --yes
 ```
 
-Data removal additionally requires `--purge-data --confirm-root /the/exact/canonical/root`. The command refuses roots whose `.ai-mapper-project` marker or `SKILL.md` identity does not match.
+Data removal additionally requires the explicit `--purge-data` flag and the exact canonical root confirmation. The command checks the project marker and `SKILL.md` identity before removing data.
 
-## Residual trust boundary
+## Testing
 
-Receipts prove consistency inside the run, not cryptographic authenticity. A local process that can rewrite the repository can also forge files. HTTP fetching pins the validated public IP through the connection while retaining the original Host name and TLS Server Name Indication; every redirect is independently resolved and validated. Run the Agent only in a trusted local environment.
+Run the complete offline suite from the repository root:
 
-## Local-only status
+```bash
+python3 -m unittest discover -s tests -v
+```
 
-This worktree is for local development and testing. Do not publish or redistribute it until upstream licensing and contributor authorization are established.
+The suite contains 80 tests. It uses fake transports and stored fixtures and intentionally avoids live Exa, MCP, and browser calls.
+
+Validate the shell scripts:
+
+```bash
+bash -n scripts/install.sh scripts/uninstall.sh
+```
+
+The tests cover query planning, Exa retries, run lifecycle, Context Mode receipts, candidate and evidence persistence, regex verification, web safety, CLI behavior, installation scripts, and Final Guard.
+
+## Trust Boundary
+
+This project provides structural integrity within a trusted local environment. It does not provide cryptographic attestation.
+
+A process with write access to the run directory could modify manifests, receipts, or artifacts. Therefore:
+
+- receipts are harness records, not cryptographic proof;
+- content hashes prove artifact consistency, not claim truth;
+- regex matches prove textual presence, not complete semantic correctness;
+- final reports still require human review before investment or sourcing decisions.
+
+## Limitations
+
+- Results depend on the coverage, freshness, and accessibility of public sources.
+- The project does not claim measured improvements in sourcing precision, recall, or investment conversion.
+- Offline tests validate contracts and failure handling, not a live Exa + Context Mode + browser deployment.
+- The project is a research-workflow infrastructure prototype, not a production investment database.
+- External structured-data integrations are outside the local core.
+
+## Data and Redistribution
+
+Do not commit credentials, private data, or generated run directories. Treat generated runs and Context Mode data as local research artifacts.
+
+Review the repository's licensing and authorization status before reusing or redistributing the project.
